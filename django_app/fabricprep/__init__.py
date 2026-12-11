@@ -1,0 +1,2 @@
+"""FabricPrep Django project package."""
+

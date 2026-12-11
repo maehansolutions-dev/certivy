@@ -98,7 +98,7 @@ st.markdown("### 🤖 AI Model Configuration")
 
 model_info = {
     "gemini": {
-        "name": "Gemini 2.0 Flash",
+        "name": "Gemini 3.8 Flash",
         "provider": "Google",
         "speed": "Fast",
         "best_for": "Detailed explanations, code examples, comprehensive answers",

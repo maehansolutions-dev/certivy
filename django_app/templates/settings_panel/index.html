@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}System Settings • FabricPrep DP-700{% endblock %}
+{% block breadcrumb %}Settings{% endblock %}
+
+{% block content %}
+<div class="view-header">
+  <div class="view-title-group">
+    <h1>Platform Configuration &amp; Telemetry</h1>
+    <p>Manage LLM orchestrator tokens, model selection fallback, and candidate progress data.</p>
+  </div>
+</div>
+
+<div class="grid-2" style="margin-bottom:1.5rem;">
+  <!-- API Credential Configuration -->
+  <div class="card-panel">
+    <div class="card-header-clean">
+      <div class="card-title-sm">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+        <span>AI Inference Credentials</span>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem;">
+        <label class="form-label" style="margin-bottom:0;">Google Gemini API Token</label>
+        {% if key_status.gemini %}<span class="status-pill ok">Active</span>{% else %}<span class="status-pill err">Missing</span>{% endif %}
+      </div>
+      <input type="password" class="form-control" id="geminiKey" placeholder="AIzaSy..."/>
+      <button class="btn btn-secondary btn-sm" style="margin-top:0.5rem;" onclick="saveKey('gemini')">Update Gemini Token</button>
+    </div>
+
+    <div class="form-group" style="margin-top:1.25rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem;">
+        <label class="form-label" style="margin-bottom:0;">Groq Inference API Token (Whisper + Llama)</label>
+        {% if key_status.groq %}<span class="status-pill ok">Active</span>{% else %}<span class="status-pill err">Missing</span>{% endif %}
+      </div>
+      <input type="password" class="form-control" id="groqKey" placeholder="gsk_..."/>
+      <button class="btn btn-secondary btn-sm" style="margin-top:0.5rem;" onclick="saveKey('groq')">Update Groq Token</button>
+    </div>
+  </div>
+
+  <!-- Runtime Architecture Profile -->
+  <div class="card-panel">
+    <div class="card-header-clean">
+      <div class="card-title-sm">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+        <span>Active Model Topology</span>
+      </div>
+    </div>
+
+    {% for key, info in models.items %}
+    <div style="padding:0.75rem;background:var(--bg-surface-elevated);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);margin-bottom:0.5rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <span style="font-weight:600;color:var(--text-primary);font-size:0.875rem;">{{ info.display }}</span>
+          <div style="font-size:0.75rem;color:var(--text-tertiary);">Provider: {{ info.provider }} • Routing via LiteLLM</div>
+        </div>
+        <span class="status-pill ok">Available</span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Candidate State Management -->
+<div class="card-panel" style="border-color:rgba(239, 68, 68, 0.2);">
+  <div class="card-header-clean">
+    <div class="card-title-sm" style="color:var(--danger);">
+      <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+      <span>Data Reset Controls (Destructive Actions)</span>
+    </div>
+  </div>
+
+  <p style="font-size:0.8125rem;color:var(--text-secondary);margin-bottom:1.25rem;">
+    Resetting candidate state purges SQLite telemetry records in <code>dp700_prep.db</code>. Use this to reset the curriculum simulation.
+  </p>
+
+  <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+    <button class="btn btn-danger btn-sm" onclick="resetData('progress')">Reset Curriculum Progress</button>
+    <button class="btn btn-danger btn-sm" onclick="resetData('quizzes')">Purge Quiz History &amp; Weaknesses</button>
+    <button class="btn btn-danger btn-sm" onclick="resetData('chat')">Clear AI Session Logs</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+async function saveKey(provider) {
+  const val = document.getElementById(provider + 'Key').value.trim();
+  if (!val) { showToast('Token required', 'warning'); return; }
+  const payload = {};
+  payload[provider] = val;
+  await fetchPost('/settings/api/save-keys/', payload);
+  showToast(`${provider.toUpperCase()} credential updated`, 'success');
+  setTimeout(() => location.reload(), 800);
+}
+
+async function resetData(target) {
+  if (!confirm(`Purge ${target} database records?`)) return;
+  await fetchPost('/settings/api/reset/', { target });
+  showToast('Records purged', 'info');
+  setTimeout(() => location.reload(), 600);
+}
+</script>
+{% endblock %}

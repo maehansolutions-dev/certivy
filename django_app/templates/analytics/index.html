@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}Readiness Analytics • FabricPrep DP-700{% endblock %}
+{% block breadcrumb %}Readiness Analytics{% endblock %}
+
+{% block content %}
+<div class="view-header">
+  <div class="view-title-group">
+    <h1>Certification Readiness Analytics</h1>
+    <p>Predictive readiness model, assessment performance history, and domain weakness distribution.</p>
+  </div>
+</div>
+
+<!-- Readiness Score Banner -->
+<div class="readiness-banner">
+  <div class="readiness-info">
+    <h3>Composite Exam Readiness Metric</h3>
+    <p id="readinessStatusDesc">Calculating comprehensive readiness based on completed curriculum units, simulation quiz score averages, and mock test coverage.</p>
+  </div>
+  <div>
+    <span class="readiness-score-display" id="readinessPct">—%</span>
+  </div>
+</div>
+
+<!-- Charts Grid -->
+<div class="grid-2" style="margin-bottom:1.5rem;">
+  <div class="card-panel">
+    <div class="card-header-clean">
+      <div class="card-title-sm">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
+        <span>Assessment Performance Vector</span>
+      </div>
+      <span style="font-size:0.75rem;color:var(--text-tertiary);">Last 15 Sessions</span>
+    </div>
+    <div style="height:220px;position:relative;">
+      <canvas id="scoreChart"></canvas>
+    </div>
+  </div>
+
+  <div class="card-panel">
+    <div class="card-header-clean">
+      <div class="card-title-sm">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span>Module Time Investment (Minutes)</span>
+      </div>
+      <span style="font-size:0.75rem;color:var(--text-tertiary);">Curriculum Breakdown</span>
+    </div>
+    <div style="height:220px;position:relative;">
+      <canvas id="timeChart"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- Identified Weakness Matrix -->
+<div class="card-panel">
+  <div class="card-header-clean">
+    <div class="card-title-sm">
+      <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      <span>Vulnerability Matrix (Sub-domain Analysis)</span>
+    </div>
+  </div>
+
+  <div id="weaknessList">
+    <div style="color:var(--text-tertiary);text-align:center;padding:1.5rem;">Loading telemetry metrics...</div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+async function initAnalytics() {
+  const d = await (await fetch('/analytics/api/data/')).json();
+  const summary = d.summary || {};
+  const quizzes = d.quizzes || [];
+  const weaknesses = d.weaknesses || [];
+  const progress = d.progress || [];
+  const readiness = d.readiness || 0;
+
+  // Readiness
+  document.getElementById('readinessPct').textContent = `${readiness}%`;
+  document.getElementById('readinessStatusDesc').textContent =
+    readiness >= 70 ? "Candidate exhibits high readiness for official Microsoft DP-700 examination."
+    : readiness >= 40 ? "Progress on track. Reinforce weak topics in Dataflow orchestration and Lakehouse partitioning."
+    : "Initial phase. Complete core PySpark notebooks and take curriculum module quizzes to improve metrics.";
+
+  // Score Chart
+  if (quizzes.length) {
+    const scores = quizzes.slice(0, 15).reverse().map(q => q.total > 0 ? Math.round(q.score / q.total * 100) : 0);
+    new Chart(document.getElementById('scoreChart'), {
+      type: 'line',
+      data: {
+        labels: scores.map((_, i) => `S-${i+1}`),
+        datasets: [{
+          data: scores,
+          borderColor: '#4f46e5',
+          backgroundColor: 'rgba(79, 70, 229, 0.08)',
+          borderWidth: 2,
+          pointRadius: 4,
+          pointBackgroundColor: '#06b6d4',
+          fill: true,
+          tension: 0.25
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { min: 0, max: 100, grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { color: '#64748b', font: { family: 'JetBrains Mono' } } },
+          x: { grid: { display: false }, ticks: { color: '#64748b' } }
+        }
+      }
+    });
+  }
+
+  // Time Chart
+  if (progress.length) {
+    new Chart(document.getElementById('timeChart'), {
+      type: 'bar',
+      data: {
+        labels: progress.map(p => `Day ${p.module_id}`),
+        datasets: [{
+          data: progress.map(p => p.time_spent_mins || 0),
+          backgroundColor: '#334155',
+          hoverBackgroundColor: '#4f46e5',
+          borderRadius: 4
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { color: '#64748b' } },
+          x: { grid: { display: false }, ticks: { color: '#64748b' } }
+        }
+      }
+    });
+  }
+
+  // Weaknesses
+  const container = document.getElementById('weaknessList');
+  if (weaknesses.length) {
+    container.innerHTML = weaknesses.slice(0, 8).map(w => {
+      const score = w.weakness_score || 0.5;
+      const color = score < 0.4 ? 'var(--danger)' : score < 0.7 ? 'var(--warning)' : 'var(--success)';
+      return `
+        <div style="padding:0.75rem 0;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;">
+          <div>
+            <div style="font-size:0.875rem;font-weight:500;color:var(--text-primary);">${escHtml(w.topic || 'Subdomain')}</div>
+            <div style="font-size:0.75rem;color:var(--text-tertiary);">Calculated risk coefficient: ${score.toFixed(2)}</div>
+          </div>
+          <div style="width:140px;">
+            <div class="progress-bar-wrap">
+              <div class="progress-bar-fill" style="width:${Math.round(score * 100)}%;background:${color};"></div>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+  } else {
+    container.innerHTML = '<div style="color:var(--text-tertiary);text-align:center;padding:1.5rem;">No critical domain vulnerabilities recorded. Complete assessments to calibrate telemetry.</div>';
+  }
+}
+
+initAnalytics();
+</script>
+{% endblock %}

@@ -61,7 +61,7 @@ with st.sidebar:
     st.markdown("### 🔄 AI Model")
     _model_options = ["gemini", "groq", "nvidia_nim"]
     _model_labels = {
-        "gemini": "✨ Gemini 2.0 Flash",
+        "gemini": "✨ Gemini 3.8 Flash",
         "groq": "🚀 Groq Llama 3.3 70B",
         "nvidia_nim": "🟢 NVIDIA NIM Llama 3.1 70B",
     }

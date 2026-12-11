@@ -20,8 +20,8 @@ litellm.set_verbose = False
 
 MODELS = {
     "gemini": {
-        "name": "gemini/gemini-2.0-flash",
-        "display": "Gemini 2.0 Flash ⚡",
+        "name": "gemini/gemini-3.8-flash",
+        "display": "Gemini 3.8 Flash ⚡",
         "provider": "Google",
         "icon": "✨",
     },

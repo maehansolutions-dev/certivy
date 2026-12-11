@@ -1,0 +1,255 @@
+{% extends "base.html" %}
+{% block title %}Quiz — FabricPrep{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <h1 class="page-title">🧪 Quiz Engine</h1>
+  <div class="header-line"></div>
+</div>
+
+<!-- SETUP VIEW -->
+<div id="setupView">
+  <div class="tabs" data-tabgroup="quiz">
+    <button class="tab-btn active" data-tab="tab-module" onclick="switchTab('quiz','tab-module')">📚 Module Quiz</button>
+    <button class="tab-btn" data-tab="tab-final" onclick="switchTab('quiz','tab-final')">🏆 Final Mock Exam</button>
+  </div>
+
+  <div class="tab-content active" id="tab-module">
+    <div class="card">
+      <h3 style="color:var(--text-primary);margin-bottom:0.75rem;">📚 Module Quiz</h3>
+      <p style="color:var(--text-secondary);font-size:0.875rem;margin-bottom:1rem;">
+        AI-generated questions personalized to your weak areas and chat history.
+      </p>
+      <div class="form-group">
+        <label class="form-label">Select Module</label>
+        <select class="form-control" id="quizModuleSelect">
+          {% for m in modules %}
+          <option value="{{ m.id }}" {% if m.id == current_module_id %}selected{% endif %}>
+            Day {{ m.day }}: {{ m.icon }} {{ m.title }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Number of Questions: <span id="numQLabel">10</span></label>
+        <input type="range" min="5" max="20" value="10" id="numQSlider"
+               oninput="document.getElementById('numQLabel').textContent=this.value"
+               style="width:100%;accent-color:var(--accent-blue);"/>
+      </div>
+
+      {% if past_quizzes %}
+      <div style="margin-bottom:1rem;">
+        <div class="form-label">📊 Past Attempts</div>
+        {% for pq in past_quizzes %}
+        <div style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:0.3rem;">
+          <span style="font-weight:700;color:{% if pq.score >= 7 %}var(--accent-green){% elif pq.score >= 5 %}var(--accent-amber){% else %}var(--accent-rose){% endif %};">
+            {{ pq.score }}/{{ pq.total }}
+          </span> — {{ pq.timestamp|default:''|slice:":16" }}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      <button class="btn btn-primary btn-full" onclick="generateQuiz('module')">🚀 Generate Quiz</button>
+    </div>
+  </div>
+
+  <div class="tab-content" id="tab-final">
+    <div class="card">
+      <h3 style="color:var(--text-primary);margin-bottom:0.75rem;">🏆 Final Mock Exam</h3>
+      <div class="alert alert-warning" style="margin-bottom:1rem;">
+        ⚠️ <strong>This is the real deal!</strong> 60 questions covering ALL modules. 90 minute timer.
+      </div>
+      <div class="form-group">
+        <label class="form-label">Number of Questions: <span id="numQFinalLabel">40</span></label>
+        <input type="range" min="20" max="60" value="40" id="numQFinalSlider"
+               oninput="document.getElementById('numQFinalLabel').textContent=this.value"
+               style="width:100%;accent-color:var(--accent-blue);"/>
+      </div>
+      <button class="btn btn-primary btn-full" onclick="generateQuiz('final')">🏆 Start Final Exam</button>
+    </div>
+  </div>
+</div>
+
+<!-- ACTIVE QUIZ VIEW -->
+<div id="activeView" style="display:none;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+    <h2 id="quizTitle" style="font-size:1.2rem;font-weight:700;color:var(--text-primary);"></h2>
+    <div class="quiz-timer">
+      <span>⏱️</span>
+      <span id="timerDisplay" style="font-weight:700;"></span>
+    </div>
+  </div>
+  <div id="progressAnswer" class="progress-bar-wrap" style="margin-bottom:1.5rem;">
+    <div id="progressAnswerFill" class="progress-bar-fill" style="width:0%"></div>
+  </div>
+  <div id="questionsContainer"></div>
+  <div class="grid-2" style="margin-top:1.5rem;">
+    <button class="btn btn-primary btn-full" onclick="submitQuiz()">📤 Submit Quiz</button>
+    <button class="btn btn-danger btn-full" onclick="cancelQuiz()">❌ Cancel</button>
+  </div>
+</div>
+
+<!-- RESULTS VIEW -->
+<div id="resultsView" style="display:none;"></div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let quizState = { questions: [], answers: {}, type: 'module', moduleId: null, startTime: null, timer: null };
+
+function showView(name) {
+  ['setupView','activeView','resultsView'].forEach(v => document.getElementById(v).style.display = 'none');
+  document.getElementById(name).style.display = 'block';
+}
+
+async function generateQuiz(type) {
+  const moduleId = type === 'final' ? null : parseInt(document.getElementById('quizModuleSelect').value);
+  const numQ = parseInt(type === 'final' ?
+    document.getElementById('numQFinalSlider').value :
+    document.getElementById('numQSlider').value);
+
+  showView('activeView');
+  document.getElementById('questionsContainer').innerHTML =
+    '<div style="text-align:center;padding:3rem;"><div class="spinner" style="width:40px;height:40px;border-width:3px;margin:auto;"></div>' +
+    '<div style="margin-top:1rem;color:var(--text-secondary);">DP_Bot is cooking up questions<span class="loading-dots"></span></div></div>';
+  document.getElementById('quizTitle').textContent = type === 'final' ? '🏆 Final Mock Exam' : '📚 Module Quiz';
+  document.getElementById('timerDisplay').textContent = '';
+
+  try {
+    const d = await fetchPost('/quiz/api/generate/', { module_id: moduleId, num_questions: numQ, quiz_type: type, model_key: 'gemini' });
+    if (!d.questions || !d.questions.length) {
+      showToast('Failed to generate questions. Check your API keys!', 'error');
+      showView('setupView');
+      return;
+    }
+    quizState = { questions: d.questions, answers: {}, type, moduleId, startTime: Date.now(), timer: null };
+    renderQuestions();
+    startTimer(type === 'final' ? 90*60 : 30*60);
+  } catch(e) {
+    showToast('Error: ' + e.message, 'error');
+    showView('setupView');
+  }
+}
+
+function renderQuestions() {
+  const c = document.getElementById('questionsContainer');
+  c.innerHTML = quizState.questions.map((q, i) => {
+    const diff = q.difficulty || 'medium';
+    const badgeClass = { easy: 'badge-easy', medium: 'badge-medium', hard: 'badge-hard' }[diff] || 'badge-medium';
+    return `<div class="quiz-question fade-in">
+      <div class="quiz-q-header">
+        <span class="quiz-q-num">Q${i+1}.</span>
+        <span class="badge ${badgeClass}">${diff.toUpperCase()}</span>
+      </div>
+      <div class="quiz-q-text">${escHtml(q.question)}</div>
+      <div class="quiz-options">
+        ${(q.options||[]).map(opt => `
+          <div class="quiz-option" onclick="selectAnswer(${i}, '${opt[0]}', this)">
+            <span style="font-weight:700;width:1.2rem;">${opt[0]}</span>
+            <span>${escHtml(opt.substring(2))}</span>
+          </div>`).join('')}
+      </div>
+    </div>`;
+  }).join('');
+  updateProgress();
+}
+
+function selectAnswer(qIndex, letter, el) {
+  el.closest('.quiz-options').querySelectorAll('.quiz-option').forEach(o => o.classList.remove('selected'));
+  el.classList.add('selected');
+  quizState.answers[String(qIndex)] = letter;
+  updateProgress();
+}
+
+function updateProgress() {
+  const answered = Object.keys(quizState.answers).length;
+  const total = quizState.questions.length;
+  document.getElementById('progressAnswerFill').style.width = `${(answered/total)*100}%`;
+}
+
+function startTimer(seconds) {
+  if (quizState.timer) clearInterval(quizState.timer);
+  const end = Date.now() + seconds * 1000;
+  quizState.timer = setInterval(() => {
+    const rem = Math.max(0, Math.round((end - Date.now()) / 1000));
+    const m = Math.floor(rem / 60), s = rem % 60;
+    const display = document.getElementById('timerDisplay');
+    display.textContent = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+    display.style.color = rem < 60 ? 'var(--accent-rose)' : rem < 300 ? 'var(--accent-amber)' : 'var(--accent-green)';
+    if (rem === 0) { clearInterval(quizState.timer); submitQuiz(); }
+  }, 1000);
+}
+
+async function submitQuiz() {
+  clearInterval(quizState.timer);
+  const answered = Object.keys(quizState.answers).length;
+  const total = quizState.questions.length;
+  if (answered < total && !confirm(`You've answered ${answered}/${total}. Unanswered will be marked wrong. Submit?`)) return;
+
+  const d = await fetchPost('/quiz/api/submit/', {
+    module_id: quizState.moduleId,
+    quiz_type: quizState.type,
+    answers: quizState.answers,
+    questions: quizState.questions,
+  });
+  renderResults(d);
+  showView('resultsView');
+}
+
+function cancelQuiz() {
+  clearInterval(quizState.timer);
+  showView('setupView');
+}
+
+function renderResults(r) {
+  const pct = r.percentage || 0;
+  const passed = pct >= 70;
+  const color = passed ? 'var(--accent-green)' : pct >= 50 ? 'var(--accent-amber)' : 'var(--accent-rose)';
+  const emoji = passed ? '🎉' : pct >= 50 ? '😤' : '📚';
+  const msg = passed ? "PASSED! You're crushing it fam! No cap, certified material! 💪"
+    : pct >= 50 ? "Almost there! Review the weak spots and try again. You got this!"
+    : "Time to grind harder! Review the topics and hit the AI Tutor.";
+
+  const wrongTopics = [...new Set(r.wrong_topics || [])];
+
+  const reviewHtml = quizState.questions.map((q, i) => {
+    const ua = quizState.answers[String(i)] || '—';
+    const ca = q.correct || '';
+    const ok = ua === ca;
+    return `<div style="margin-bottom:0.75rem;padding:0.75rem;background:var(--bg-card);border-radius:10px;
+             border:1px solid ${ok?'rgba(16,185,129,0.3)':'rgba(244,63,94,0.3)'};">
+      <div style="font-weight:600;color:var(--text-primary);margin-bottom:0.4rem;">${ok?'✅':'❌'} Q${i+1}: ${escHtml(q.question)}</div>
+      ${(q.options||[]).map(opt => {
+        const letter = opt[0];
+        let style = 'color:var(--text-secondary)';
+        if (letter === ca) style = 'color:var(--accent-green);font-weight:700;';
+        else if (letter === ua && !ok) style = 'color:var(--accent-rose);text-decoration:line-through;';
+        return `<div style="font-size:0.875rem;${style};">${letter === ca ? '✅' : letter === ua && !ok ? '❌' : '  '} ${escHtml(opt)}</div>`;
+      }).join('')}
+      <div style="margin-top:0.5rem;font-size:0.8rem;color:var(--text-secondary);">💡 ${escHtml(q.explanation||'')}</div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('resultsView').innerHTML = `
+    <div class="score-banner fade-in" style="border:2px solid ${color}30;background:linear-gradient(135deg,${color}15,${color}05);">
+      <div style="font-size:3rem;">${emoji}</div>
+      <div class="score-pct" style="color:${color};">${pct}%</div>
+      <div class="score-label">${r.score}/${r.total} correct</div>
+      <div class="score-msg">${msg}</div>
+    </div>
+    ${wrongTopics.length ? `<div style="margin-bottom:1.5rem;">
+      <h3 style="color:var(--text-primary);margin-bottom:0.75rem;">⚠️ Areas to Improve</h3>
+      ${wrongTopics.map(t => `<div class="alert alert-danger" style="margin-bottom:0.3rem;">❌ ${escHtml(t)}</div>`).join('')}
+    </div>` : ''}
+    <h3 style="color:var(--text-primary);margin-bottom:1rem;">📋 Answer Review</h3>
+    ${reviewHtml}
+    <div class="grid-2" style="margin-top:1.5rem;">
+      <button class="btn btn-primary btn-full" onclick="showView('setupView')">🔄 Take Another Quiz</button>
+      <a href="/tutor/" class="btn btn-secondary btn-full" style="text-align:center;">🤖 Study Weak Areas with AI</a>
+    </div>`;
+}
+</script>
+{% endblock %}
+

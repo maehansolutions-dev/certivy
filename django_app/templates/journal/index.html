@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}Journal — FabricPrep{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <h1 class="page-title">📝 Study Journal</h1>
+  <div class="header-line"></div>
+  <p class="page-subtitle">Your personal knowledge base. Take notes, summarize with AI, and never forget a concept! 🧠</p>
+</div>
+
+<div style="display:grid;grid-template-columns:200px 1fr;gap:1.5rem;">
+  <!-- Sidebar filters -->
+  <div>
+    <div class="card" style="padding:1rem;">
+      <div class="form-group">
+        <label class="form-label">📚 Filter by Module</label>
+        <select class="form-control" id="moduleFilter" onchange="loadEntries()">
+          <option value="">All Modules</option>
+          {% for m in modules %}
+          <option value="{{ m.id }}" {% if m.id == current_module_id %}selected{% endif %}>
+            Day {{ m.day }}: {{ m.icon }} {{ m.title }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">🔍 Search</label>
+        <input type="text" class="form-control" id="searchInput" placeholder="Search notes..."
+               oninput="filterEntries()"/>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main area -->
+  <div>
+    <!-- Tabs -->
+    <div class="tabs" data-tabgroup="journal">
+      <button class="tab-btn active" data-tab="tab-view" onclick="switchTab('journal','tab-view')">📖 My Notes</button>
+      <button class="tab-btn" data-tab="tab-create" onclick="switchTab('journal','tab-create')">✏️ New Note</button>
+    </div>
+
+    <!-- View Notes tab -->
+    <div class="tab-content active" id="tab-view">
+      <div id="entriesContainer">
+        <div style="text-align:center;padding:3rem;color:var(--text-muted);">
+          <div class="spinner"></div>
+          <div style="margin-top:0.75rem;">Loading notes...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Create Note tab -->
+    <div class="tab-content" id="tab-create">
+      <div class="card">
+        <h3 style="color:var(--text-primary);margin-bottom:1rem;">✏️ Create New Note</h3>
+        <div class="form-group">
+          <label class="form-label">Module</label>
+          <select class="form-control" id="newNoteModule">
+            {% for m in modules %}
+            <option value="{{ m.id }}" {% if m.id == current_module_id %}selected{% endif %}>
+              Day {{ m.day }}: {{ m.icon }} {{ m.title }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">📌 Title</label>
+          <input type="text" class="form-control" id="newNoteTitle" placeholder="e.g., Delta Lake MERGE syntax"/>
+        </div>
+        <div class="form-group">
+          <label class="form-label">📝 Content (Markdown supported)</label>
+          <textarea class="form-control" id="newNoteContent" rows="10"
+            placeholder="Write your notes here...&#10;&#10;## Key Points&#10;- Point 1&#10;&#10;```python&#10;# code example&#10;```"></textarea>
+        </div>
+        <div class="grid-2">
+          <button class="btn btn-primary btn-full" onclick="saveNote()">💾 Save Note</button>
+          <button class="btn btn-secondary btn-full" onclick="summarizeNote()">🤖 AI Summarize</button>
+        </div>
+        <div id="summaryOutput" style="display:none;margin-top:1rem;" class="card">
+          <h4 style="color:var(--text-primary);margin-bottom:0.75rem;">📋 AI Summary</h4>
+          <div id="summaryContent" class="markdown"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Export button -->
+<div style="margin-top:1.5rem;">
+  <button class="btn btn-secondary" onclick="exportNotes()">📥 Export All Notes (Markdown)</button>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let allEntries = [];
+
+async function loadEntries() {
+  const moduleId = document.getElementById('moduleFilter').value;
+  const url = '/journal/api/entries/' + (moduleId ? `?module_id=${moduleId}` : '');
+  try {
+    const r = await fetch(url);
+    const d = await r.json();
+    allEntries = d.entries || [];
+    renderEntries(allEntries);
+  } catch(e) {
+    document.getElementById('entriesContainer').innerHTML = '<div class="alert alert-danger">Failed to load entries.</div>';
+  }
+}
+
+function filterEntries() {
+  const q = document.getElementById('searchInput').value.toLowerCase();
+  const filtered = q ? allEntries.filter(e =>
+    (e.title && e.title.toLowerCase().includes(q)) || (e.content && e.content.toLowerCase().includes(q))
+  ) : allEntries;
+  renderEntries(filtered);
+}
+
+function renderEntries(entries) {
+  const c = document.getElementById('entriesContainer');
+  if (!entries.length) {
+    c.innerHTML = `<div style="text-align:center;padding:3rem;color:var(--text-muted);">
+      <div style="font-size:3rem;">📝</div>
+      <div style="margin-top:0.75rem;">No notes yet! Switch to the ✏️ New Note tab.</div>
+    </div>`;
+    return;
+  }
+  c.innerHTML = `<div style="margin-bottom:0.5rem;color:var(--text-muted);font-size:0.8rem;">Showing ${entries.length} note(s)</div>` +
+    entries.map(e => `
+    <div class="note-card fade-in" id="note-${e.id}">
+      <div class="note-card-header">
+        <div>
+          <div class="note-title">${escHtml(e.title)}</div>
+          <div class="note-meta">Module ${e.module_id} &nbsp;·&nbsp; ${(e.updated_at||'').substring(0,16)}</div>
+        </div>
+      </div>
+      <div class="note-preview">${escHtml((e.content||'').substring(0,200))}${e.content && e.content.length>200?'...':''}</div>
+      <div class="note-actions">
+        <button class="btn btn-secondary btn-sm" onclick="summarizeEntry(${e.id})">🤖 Summarize</button>
+        <button class="btn btn-secondary btn-sm" onclick="editEntry(${e.id})">✏️ Edit</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteEntry(${e.id})">🗑️</button>
+      </div>
+      <div id="sum-${e.id}" style="display:none;margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+        <div class="form-label">📋 AI Summary</div>
+        <div id="sum-content-${e.id}" class="markdown"></div>
+      </div>
+      <div id="edit-${e.id}" style="display:none;margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+        <input type="text" class="form-control" id="edit-title-${e.id}" value="${escHtml(e.title)}" style="margin-bottom:0.5rem;"/>
+        <textarea class="form-control" id="edit-content-${e.id}" rows="6">${escHtml(e.content)}</textarea>
+        <div class="note-actions" style="margin-top:0.5rem;">
+          <button class="btn btn-primary btn-sm" onclick="saveEdit(${e.id},${e.module_id})">💾 Save</button>
+          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('edit-${e.id}').style.display='none'">Cancel</button>
+        </div>
+      </div>
+    </div>`).join('');
+}
+
+async function saveNote() {
+  const title = document.getElementById('newNoteTitle').value.trim();
+  const content = document.getElementById('newNoteContent').value.trim();
+  const moduleId = parseInt(document.getElementById('newNoteModule').value);
+  if (!title || !content) { showToast('Please fill in title and content!', 'warning'); return; }
+  await fetchPost('/journal/api/save/', { module_id: moduleId, title, content });
+  document.getElementById('newNoteTitle').value = '';
+  document.getElementById('newNoteContent').value = '';
+  showToast('Note saved! 💾', 'success');
+  switchTab('journal','tab-view');
+  loadEntries();
+}
+
+async function summarizeNote() {
+  const content = document.getElementById('newNoteContent').value.trim();
+  if (!content) { showToast('Write some content first!', 'warning'); return; }
+  const d = await fetchPost('/journal/api/summarize/', { content });
+  document.getElementById('summaryOutput').style.display = 'block';
+  document.getElementById('summaryContent').innerHTML = renderMarkdown(d.summary || '');
+}
+
+async function summarizeEntry(id) {
+  const entry = allEntries.find(e => e.id === id);
+  if (!entry) return;
+  const d = await fetchPost('/journal/api/summarize/', { content: entry.content });
+  document.getElementById(`sum-${id}`).style.display = 'block';
+  document.getElementById(`sum-content-${id}`).innerHTML = renderMarkdown(d.summary || '');
+}
+
+function editEntry(id) {
+  document.getElementById(`edit-${id}`).style.display = 'block';
+}
+
+async function saveEdit(id, moduleId) {
+  const title = document.getElementById(`edit-title-${id}`).value.trim();
+  const content = document.getElementById(`edit-content-${id}`).value.trim();
+  await fetchPost('/journal/api/save/', { entry_id: id, module_id: moduleId, title, content });
+  showToast('Note updated!', 'success');
+  loadEntries();
+}
+
+async function deleteEntry(id) {
+  if (!confirm('Delete this note?')) return;
+  await fetch(`/journal/api/delete/${id}/`, { method: 'DELETE' });
+  showToast('Note deleted.', 'info');
+  loadEntries();
+}
+
+function exportNotes() {
+  if (!allEntries.length) { showToast('No notes to export!', 'warning'); return; }
+  let md = '';
+  allEntries.forEach(e => {
+    md += `# ${e.title}\nModule: ${e.module_id} | Updated: ${e.updated_at}\n\n${e.content}\n\n---\n\n`;
+  });
+  const blob = new Blob([md], { type: 'text/markdown' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'dp700_study_notes.md';
+  a.click();
+}
+
+loadEntries();
+</script>
+{% endblock %}
+

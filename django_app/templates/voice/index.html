@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+{% block title %}Voice Bot — FabricPrep{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <h1 class="page-title">🎙️ Voice Bot</h1>
+  <div class="header-line"></div>
+  <p class="page-subtitle">Talk to DP_Bot out loud! Record → Transcribe → AI Responds → Listen. 🔊</p>
+</div>
+
+<div style="display:grid;grid-template-columns:220px 1fr;gap:1.5rem;">
+
+  <!-- Controls -->
+  <div>
+    <div class="card" style="padding:1rem;margin-bottom:1rem;">
+      <div class="form-group">
+        <label class="form-label">📚 Module</label>
+        <select class="form-control" id="voiceModuleSelect">
+          {% for m in modules %}
+          <option value="{{ m.id }}" {% if m.id == current_module_id %}selected{% endif %}>
+            Day {{ m.day }}: {{ m.icon }} {{ m.title }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <button class="btn btn-secondary btn-sm btn-full" onclick="clearVoiceHistory()">🗑️ Clear History</button>
+    </div>
+    <div class="card" style="padding:1rem;font-size:0.8rem;color:var(--text-secondary);">
+      <strong style="color:var(--text-primary);">How it works:</strong><br/><br/>
+      🎤 Tap mic to record<br/>
+      📝 Auto-transcribe (Groq Whisper)<br/>
+      🤖 AI generates response<br/>
+      🔊 Listen to answer<br/><br/>
+      <em style="color:var(--text-muted);">Or type below for text fallback.</em>
+    </div>
+  </div>
+
+  <!-- Main voice area -->
+  <div class="card" style="display:flex;flex-direction:column;padding:1rem;">
+    <!-- Voice messages -->
+    <div id="voiceMessages" style="flex:1;overflow-y:auto;min-height:300px;max-height:calc(100vh - 380px);
+         display:flex;flex-direction:column;gap:0.75rem;padding:0.5rem 0;">
+      <div style="text-align:center;padding:3rem;color:var(--text-muted);" id="emptyVoice">
+        <div style="font-size:3rem;margin-bottom:0.5rem;">🎙️</div>
+        <div>Tap the mic below to start talking!</div>
+      </div>
+    </div>
+
+    <!-- Mic button -->
+    <div style="text-align:center;padding:1.5rem;border-top:1px solid var(--border);">
+      <div id="voiceStatus" style="color:var(--text-muted);font-size:0.85rem;margin-bottom:0.75rem;">
+        Ready to record
+      </div>
+      <button class="mic-btn" id="micBtn" onclick="toggleRecording()">🎤</button>
+      <div style="color:var(--text-muted);font-size:0.78rem;margin-top:0.5rem;" id="recordingTimer"></div>
+    </div>
+
+    <!-- Text fallback -->
+    <div class="chat-input-row" style="border-top:1px solid var(--border);padding-top:0.75rem;">
+      <input type="text" class="chat-input" id="voiceTextInput"
+             placeholder="Or type your question here... 💬"
+             onkeydown="if(event.key==='Enter'){sendVoiceText();}"/>
+      <button class="btn btn-primary" onclick="sendVoiceText()">Send</button>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let mediaRecorder = null;
+let audioChunks = [];
+let recordingInterval = null;
+let recordingSeconds = 0;
+let isRecording = false;
+
+function getModuleId() { return document.getElementById('voiceModuleSelect').value; }
+
+function appendVoiceMsg(role, content, audioBlob, audioMime) {
+  const c = document.getElementById('voiceMessages');
+  const empty = document.getElementById('emptyVoice');
+  if (empty) empty.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = `chat-msg ${role} fade-in`;
+  let audioHtml = '';
+  if (audioBlob) {
+    const url = URL.createObjectURL(audioBlob);
+    audioHtml = `<audio controls autoplay src="${url}" style="margin-top:0.4rem;width:100%;max-width:300px;border-radius:8px;"></audio>`;
+  }
+  div.innerHTML = `
+    <div class="chat-avatar">${role === 'user' ? '👤' : '🤖'}</div>
+    <div>
+      <div class="chat-bubble">${renderMarkdown(content)}</div>
+      ${audioHtml}
+    </div>`;
+  c.appendChild(div);
+  c.scrollTop = c.scrollHeight;
+}
+
+async function toggleRecording() {
+  if (isRecording) {
+    stopRecording();
+  } else {
+    startRecording();
+  }
+}
+
+async function startRecording() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaRecorder = new MediaRecorder(stream);
+    audioChunks = [];
+    mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+    mediaRecorder.onstop = processRecording;
+    mediaRecorder.start();
+    isRecording = true;
+
+    const btn = document.getElementById('micBtn');
+    btn.classList.add('recording');
+    btn.textContent = '⏹️';
+    document.getElementById('voiceStatus').textContent = '🔴 Recording... tap to stop';
+
+    recordingSeconds = 0;
+    recordingInterval = setInterval(() => {
+      recordingSeconds++;
+      document.getElementById('recordingTimer').textContent = `${recordingSeconds}s`;
+    }, 1000);
+  } catch(e) {
+    showToast('Microphone access denied. Please allow mic access.', 'error');
+  }
+}
+
+function stopRecording() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+    mediaRecorder.stream.getTracks().forEach(t => t.stop());
+  }
+  isRecording = false;
+  clearInterval(recordingInterval);
+  document.getElementById('recordingTimer').textContent = '';
+  const btn = document.getElementById('micBtn');
+  btn.classList.remove('recording');
+  btn.textContent = '🎤';
+  document.getElementById('voiceStatus').textContent = '⏳ Processing...';
+}
+
+async function processRecording() {
+  const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+  document.getElementById('voiceStatus').textContent = '📝 Transcribing...';
+
+  // STT
+  const formData = new FormData();
+  formData.append('audio', audioBlob, 'recording.wav');
+  let transcribed = '';
+  try {
+    const r = await fetch('/voice/api/stt/', { method: 'POST', body: formData });
+    const d = await r.json();
+    transcribed = d.text || '[Could not transcribe]';
+  } catch(e) {
+    transcribed = '[Transcription failed]';
+  }
+
+  appendVoiceMsg('user', `🎤 *"${transcribed}"*`);
+  document.getElementById('voiceStatus').textContent = '🤖 Getting AI response...';
+
+  // AI chat
+  let aiResponse = '';
+  try {
+    const d = await fetchPost('/tutor/api/chat/', {
+      message: transcribed,
+      module_id: parseInt(getModuleId()),
+      model_key: 'gemini',
+    });
+    aiResponse = d.response || 'No response';
+  } catch(e) { aiResponse = 'Connection error'; }
+
+  document.getElementById('voiceStatus').textContent = '🔊 Generating audio...';
+
+  // TTS
+  let ttsBlob = null;
+  try {
+    const r = await fetch('/voice/api/tts/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: aiResponse }),
+    });
+    if (r.ok) {
+      const ab = await r.arrayBuffer();
+      ttsBlob = new Blob([ab], { type: r.headers.get('content-type') || 'audio/mp3' });
+    }
+  } catch(e) {}
+
+  appendVoiceMsg('assistant', aiResponse, ttsBlob);
+  document.getElementById('voiceStatus').textContent = 'Ready to record';
+}
+
+async function sendVoiceText() {
+  const inp = document.getElementById('voiceTextInput');
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = '';
+  appendVoiceMsg('user', text);
+
+  const d = await fetchPost('/tutor/api/chat/', {
+    message: text,
+    module_id: parseInt(getModuleId()),
+    model_key: 'gemini',
+  });
+  const aiResponse = d.response || 'No response';
+
+  let ttsBlob = null;
+  try {
+    const r = await fetch('/voice/api/tts/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: aiResponse }),
+    });
+    if (r.ok) {
+      const ab = await r.arrayBuffer();
+      ttsBlob = new Blob([ab], { type: r.headers.get('content-type') || 'audio/mp3' });
+    }
+  } catch(e) {}
+
+  appendVoiceMsg('assistant', aiResponse, ttsBlob);
+}
+
+function clearVoiceHistory() {
+  document.getElementById('voiceMessages').innerHTML = '';
+  const empty = document.getElementById('emptyVoice');
+  if (empty) empty.style.display = '';
+}
+</script>
+{% endblock %}
+
